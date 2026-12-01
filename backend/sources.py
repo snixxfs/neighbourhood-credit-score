@@ -99,3 +99,37 @@ async def air_quality(c, lat, lon):
     }
 
 
+# ---------- Climate archive (ERA5 via Open-Meteo), shared by flood + water ----------
+async def climate(c, lat, lon):
+    end = date.today() - timedelta(days=6)
+    d = await get_json(c, "https://archive-api.open-meteo.com/v1/archive", params={
+        "latitude": lat, "longitude": lon, "start_date": str(end.replace(year=end.year - 10)),
+        "end_date": str(end), "daily": "precipitation_sum,et0_fao_evapotranspiration", "timezone": "auto"}, timeout=60)
+    days = d["daily"]["time"]
+    p = [v or 0 for v in d["daily"]["precipitation_sum"]]
+    et = [v or 0 for v in d["daily"]["et0_fao_evapotranspiration"]]
+    last_p, last_et, last_days = p[-365:], et[-365:], days[-365:]
+    # wettest / driest 90-day windows of the last year -> when to look at satellite scenes
+    wet = [sum(last_p[i:i + 30]) for i in range(0, 365 - 30)]
+    dry = [sum(last_p[i:i + 60]) for i in range(0, 365 - 60)]
+    wet_i, dry_i = wet.index(max(wet)), dry.index(min(dry))
+    # look for standing water from the start of the wettest month to 3 weeks after it
+    wet_end = min(date.fromisoformat(last_days[wet_i + 29]) + timedelta(days=21), end)
+    return {
+        "annual_precip": sum(last_p),
+        "annual_et0": sum(last_et),
+        "very_heavy_days_10y": sum(v >= 115.6 for v in p),  # IMD "very heavy rainfall" threshold
+        "max_1day_10y": max(p),
+        "wet_window": (last_days[wet_i], str(wet_end)),
+        "dry_window": (last_days[dry_i], last_days[dry_i + 59]),
+        "monthly_precip": _monthly(last_days, last_p),
+    }
+
+
+def _monthly(days, vals):
+    m = {}
+    for d, v in zip(days, vals):
+        m[d[:7]] = m.get(d[:7], 0) + v
+    return [{"m": k, "mm": round(v)} for k, v in m.items()]
+
+
