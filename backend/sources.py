@@ -38,3 +38,39 @@ async def get_json(c: httpx.AsyncClient, url, **kw):
     return r.json()
 
 
+# ---------- Geocoding (OSM Nominatim) ----------
+_nomi_lock = asyncio.Lock()
+_nomi_last = 0.0
+
+
+async def nominatim(c, path, **params):
+    """All Nominatim calls go through here: usage policy allows at most 1 request/second."""
+    global _nomi_last
+    async with _nomi_lock:
+        loop = asyncio.get_running_loop()
+        await asyncio.sleep(max(0.0, _nomi_last + 1.1 - loop.time()))
+        try:
+            return await get_json(c, f"https://nominatim.openstreetmap.org/{path}", params={"format": "json", **params}, timeout=20)
+        finally:
+            _nomi_last = loop.time()
+
+
+async def geocode(c, q):
+    data = await nominatim(c, "search", q=q, limit=6)
+    return [{"name": d["display_name"], "lat": float(d["lat"]), "lon": float(d["lon"])} for d in data]
+
+
+async def place_and_centre(c, lat, lon):
+    """Reverse-geocode the point, then geocode its city to get the city-centre coordinate."""
+    d = await nominatim(c, "reverse", lat=lat, lon=lon, zoom=18, addressdetails=1)
+    a = d.get("address", {})
+    city = a.get("city") or a.get("town") or a.get("state_district") or a.get("county")
+    centre = None
+    if city:
+        hits = await geocode(c, ", ".join(x for x in (city, a.get("state"), a.get("country")) if x))
+        if hits:
+            h = hits[0]
+            centre = {"name": city, "lat": h["lat"], "lon": h["lon"], "km": round(haversine_km(lat, lon, h["lat"], h["lon"]), 2)}
+    return d.get("display_name", f"{lat:.4f}, {lon:.4f}"), centre
+
+
