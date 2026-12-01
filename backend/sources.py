@@ -176,3 +176,41 @@ async def surface_water_history(c, lat, lon, km=1.5):
     return {"fractions": frac, "radius_km": km}
 
 
+# ---------- Satellite: Sentinel-2 scene classification, wet vs dry season ----------
+async def _s2_water(c, lat, lon, window, km):
+    feats = await _stac(c, {
+        "collections": ["sentinel-2-l2a"], "intersects": {"type": "Point", "coordinates": [lon, lat]},
+        "datetime": f"{window[0]}/{window[1]}", "query": {"eo:cloud_cover": {"lt": 80}},
+        "sortby": [{"field": "eo:cloud_cover", "direction": "asc"}], "limit": 6,
+        "fields": {"include": ["id", "properties.datetime", "properties.eo:cloud_cover"]}})
+    best = None
+    geo = box_geojson(lat, lon, km)
+    for f in feats:
+        try:
+            s = await _pc_stats(c, "sentinel-2-l2a", f["id"], geo, assets="SCL", categorical="true")
+        except httpx.HTTPError:
+            continue
+        cnt = dict(zip((int(k) for k in s["histogram"][1]), s["histogram"][0]))
+        cloud = sum(cnt.get(k, 0) for k in (3, 8, 9, 10))  # shadow, cloud med/high, cirrus
+        valid = sum(cnt.values()) - cloud - cnt.get(0, 0) - cnt.get(1, 0)
+        total = sum(cnt.values()) or 1
+        cand = {"item": f["id"], "date": f["properties"]["datetime"][:10], "local_cloud": cloud / total,
+                "water_frac": cnt.get(6, 0) / valid if valid > 0 else None}
+        if cand["water_frac"] is not None and cand["local_cloud"] <= 0.4 and (best is None or cand["local_cloud"] < best["local_cloud"]):
+            best = cand
+        if best and best["local_cloud"] < 0.05:
+            break
+    if best:
+        w, s_, e, n = box(lat, lon, km)
+        best["image"] = (f"{PC}/data/v1/item/bbox/{w:.5f},{s_:.5f},{e:.5f},{n:.5f}/512x512.png"
+                         f"?collection=sentinel-2-l2a&item={best['item']}&assets=visual&asset_bidx=visual|1,2,3&nodata=0")
+    return best
+
+
+async def sentinel_seasonal_water(c, lat, lon, wet_window, dry_window, km=1.5):
+    wet, dry = await asyncio.gather(_s2_water(c, lat, lon, wet_window, km), _s2_water(c, lat, lon, dry_window, km))
+    if not wet or not dry:
+        raise ValueError("no usable cloud-free Sentinel-2 scenes")
+    return {"wet": wet, "dry": dry, "expansion": max(0.0, wet["water_frac"] - dry["water_frac"])}
+
+
