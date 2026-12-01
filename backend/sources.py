@@ -133,3 +133,16 @@ def _monthly(days, vals):
     return [{"m": k, "mm": round(v)} for k, v in m.items()]
 
 
+# ---------- Elevation (Copernicus DEM via Open-Meteo) ----------
+async def relative_elevation(c, lat, lon):
+    pts = [(lat, lon)]
+    for r_km in (1.0, 2.0):
+        for k in range(8):
+            a = k * math.pi / 4
+            pts.append((lat + r_km / 111 * math.sin(a), lon + r_km / (111 * math.cos(math.radians(lat))) * math.cos(a)))
+    d = await get_json(c, "https://api.open-meteo.com/v1/elevation", params={
+        "latitude": ",".join(f"{p[0]:.5f}" for p in pts), "longitude": ",".join(f"{p[1]:.5f}" for p in pts)})
+    el = d["elevation"]
+    return {"elevation": el[0], "relative_to_surroundings": el[0] - statistics.median(el[1:])}
+
+
