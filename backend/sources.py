@@ -146,3 +146,33 @@ async def relative_elevation(c, lat, lon):
     return {"elevation": el[0], "relative_to_surroundings": el[0] - statistics.median(el[1:])}
 
 
+# ---------- Satellite: JRC Global Surface Water (Landsat 1984-2021) ----------
+GSW_CLASSES = {0: "none", 1: "permanent", 2: "new_permanent", 3: "lost_permanent", 4: "seasonal", 5: "new_seasonal",
+               6: "lost_seasonal", 7: "seasonal_to_permanent", 8: "permanent_to_seasonal", 9: "ephemeral_permanent",
+               10: "ephemeral_seasonal"}
+
+
+async def _pc_stats(c, collection, item, geo, **params):
+    r = await c.post(f"{PC}/data/v1/item/statistics", params={"collection": collection, "item": item, "max_size": 1024, **params},
+                     json=geo, timeout=90)
+    r.raise_for_status()
+    return next(iter(r.json()["properties"]["statistics"].values()))
+
+
+async def _stac(c, body):
+    r = await c.post(f"{PC}/stac/v1/search", json=body, timeout=60)
+    r.raise_for_status()
+    return r.json()["features"]
+
+
+async def surface_water_history(c, lat, lon, km=1.5):
+    items = await _stac(c, {"collections": ["jrc-gsw"], "intersects": {"type": "Point", "coordinates": [lon, lat]}, "limit": 1})
+    if not items:
+        raise ValueError("no GSW tile")
+    stats = await _pc_stats(c, "jrc-gsw", items[0]["id"], box_geojson(lat, lon, km), assets="transitions", categorical="true")
+    counts, classes = stats["histogram"]
+    total = sum(counts) or 1
+    frac = {GSW_CLASSES.get(int(k), str(k)): n / total for n, k in zip(counts, classes)}
+    return {"fractions": frac, "radius_km": km}
+
+
