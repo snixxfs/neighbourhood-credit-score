@@ -214,3 +214,31 @@ async def sentinel_seasonal_water(c, lat, lon, wet_window, dry_window, km=1.5):
     return {"wet": wet, "dry": dry, "expansion": max(0.0, wet["water_frac"] - dry["water_frac"])}
 
 
+# ---------- Satellite: Sentinel-1 radar (sees through monsoon cloud) ----------
+S1_WATER = 0.0158  # VV backscatter below -18 dB (linear 0.0158) is the standard open-water threshold
+
+
+async def _s1_water_frac(c, item, geo):
+    st = await _pc_stats(c, "sentinel-1-rtc", item, geo, assets="vv", histogram_bins=f"0,{S1_WATER},100000")
+    below, above = st["histogram"][0]
+    return below / ((below + above) or 1)
+
+
+async def sentinel1_flood(c, lat, lon, wet_window, dry_window, km=1.5):
+    """Max radar water extent after the heaviest rain minus the minimum in the dry season."""
+    geo = box_geojson(lat, lon, km)
+
+    async def window(w):
+        feats = await _stac(c, {"collections": ["sentinel-1-rtc"], "intersects": {"type": "Point", "coordinates": [lon, lat]},
+                                "datetime": f"{w[0]}/{w[1]}", "limit": 5, "fields": {"include": ["id", "properties.datetime"]}})
+        fr = await asyncio.gather(*[_s1_water_frac(c, f["id"], geo) for f in feats], return_exceptions=True)
+        return [(f["properties"]["datetime"][:10], x) for f, x in zip(feats, fr) if isinstance(x, float)]
+
+    wet, dry = await asyncio.gather(window(wet_window), window(dry_window))
+    if not wet or not dry:
+        raise ValueError("no Sentinel-1 scenes in the wet or dry window")
+    w, d = max(wet, key=lambda t: t[1]), min(dry, key=lambda t: t[1])
+    return {"wet": {"date": w[0], "water_frac": w[1]}, "dry": {"date": d[0], "water_frac": d[1]},
+            "expansion": max(0.0, w[1] - d[1]), "scenes": len(wet) + len(dry)}
+
+
