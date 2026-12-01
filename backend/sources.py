@@ -74,3 +74,28 @@ async def place_and_centre(c, lat, lon):
     return d.get("display_name", f"{lat:.4f}, {lon:.4f}"), centre
 
 
+# ---------- Air quality (Open-Meteo / CAMS) ----------
+async def air_quality(c, lat, lon):
+    d = await get_json(c, "https://air-quality-api.open-meteo.com/v1/air-quality", params={
+        "latitude": lat, "longitude": lon, "hourly": "us_aqi,pm2_5,pm10,nitrogen_dioxide",
+        "past_days": 92, "forecast_days": 0, "timezone": "auto"})
+    h = d["hourly"]
+    aqi = [v for v in h["us_aqi"] if v is not None]
+    pm25 = [v for v in h["pm2_5"] if v is not None]
+    no2 = [v for v in h["nitrogen_dioxide"] if v is not None]
+    if not aqi:
+        raise ValueError("no AQI data")
+    daily = {}
+    for t, v in zip(h["time"], h["us_aqi"]):
+        if v is not None:
+            daily.setdefault(t[:10], []).append(v)
+    return {
+        "mean_aqi": statistics.fmean(aqi),
+        "p90_aqi": sorted(aqi)[int(len(aqi) * 0.9)],
+        "unhealthy_share": sum(v > 150 for v in aqi) / len(aqi),
+        "mean_pm25": statistics.fmean(pm25),
+        "mean_no2": statistics.fmean(no2) if no2 else None,
+        "daily": [{"d": k, "aqi": round(statistics.fmean(v))} for k, v in sorted(daily.items())],
+    }
+
+
