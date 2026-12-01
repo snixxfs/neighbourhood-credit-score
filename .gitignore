@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.impeccable/review/
+.impeccable/mocks/
+.impeccable/questions/
+.impeccable/old_ui/
+.claude/
+.impeccable/hook.cache.json
