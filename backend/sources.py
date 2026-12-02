@@ -242,3 +242,40 @@ async def sentinel1_flood(c, lat, lon, wet_window, dry_window, km=1.5):
             "expansion": max(0.0, w[1] - d[1]), "scenes": len(wet) + len(dry)}
 
 
+# ---------- Satellite: NASA VIIRS night lights (GIBS tiles) ----------
+def _tile_px(lat, lon, z):
+    n = 256 * 2 ** z
+    x = (lon + 180) / 360 * n
+    y = (1 - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi) / 2 * n
+    return int(x // 256), int(y // 256), int(x % 256), int(y % 256)
+
+
+async def _gibs_brightness(c, layer, day, lat, lon, z=8):
+    tx, ty, px, py = _tile_px(lat, lon, z)
+    url = f"https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/{layer}/default/{day}/GoogleMapsCompatible_Level8/{z}/{ty}/{tx}.png"
+    r = await c.get(url, timeout=30)
+    if r.status_code != 200:
+        return None
+    im = Image.open(io.BytesIO(r.content)).convert("RGBA")
+    vals = []
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            R, G, B, A = im.getpixel((min(255, max(0, px + dx)), min(255, max(0, py + dy))))
+            if A > 0:
+                vals.append((0.299 * R + 0.587 * G + 0.114 * B) / 255)
+    return statistics.fmean(vals) if vals else None
+
+
+async def night_lights(c, lat, lon, nights=21):
+    base = await _gibs_brightness(c, "VIIRS_Black_Marble", "2016-01-01", lat, lon)
+    days = [str(date.today() - timedelta(days=i)) for i in range(2, 2 + nights)]
+    series = await asyncio.gather(*[_gibs_brightness(c, "VIIRS_NOAA20_DayNightBand_At_Sensor_Radiance", d, lat, lon) for d in days])
+    vals = [v for v in series if v is not None]
+    dips = None
+    if len(vals) >= 7:
+        ref = sorted(vals)[int(len(vals) * 0.75)]  # typical clear-night brightness
+        dips = sum(v < 0.5 * ref for v in vals) / len(vals) if ref > 0.05 else None
+    return {"black_marble": base, "nights_sampled": len(vals), "dark_night_share": dips,
+            "series": [{"d": d, "v": round(v, 3)} for d, v in zip(days, series) if v is not None][::-1]}
+
+
