@@ -354,3 +354,32 @@ async def osm_via_nominatim(c, lat, lon, why):
     return out
 
 
+def _classify_osm(elements, lat, lon):
+    out = {k: [] for k in ("substations", "water_infra", "tanker_businesses", "hospitals", "stations",
+                           "bus_stops", "daily_needs")}
+    for e in elements:
+        t = e.get("tags", {})
+        la, lo = e.get("lat") or e.get("center", {}).get("lat"), e.get("lon") or e.get("center", {}).get("lon")
+        if la is None:
+            continue
+        item = {"name": t.get("name", ""), "lat": la, "lon": lo, "km": round(haversine_km(lat, lon, la, lo), 2)}
+        if t.get("power") == "substation":
+            out["substations"].append(item)
+        elif "tanker" in t.get("name", "").lower():
+            out["tanker_businesses"].append(item)
+        elif t.get("man_made"):
+            out["water_infra"].append(item)
+        elif t.get("amenity") == "hospital":
+            out["hospitals"].append(item)
+        elif t.get("railway") in ("station", "halt") or t.get("station") == "subway":
+            item["subway"] = t.get("station") == "subway"
+            out["stations"].append(item)
+        elif t.get("highway") == "bus_stop":
+            out["bus_stops"].append(item)
+        else:
+            out["daily_needs"].append(item)
+    for v in out.values():
+        v.sort(key=lambda i: i["km"])
+    return out
+
+
