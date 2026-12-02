@@ -58,3 +58,31 @@ def flood(gsw, s2, elev, clim, s1=None):
     ]
 
 
+def water(clim, osm, centre_km):
+    bal = clim["annual_precip"] - clim["annual_et0"] if clim else None
+    infra = len(osm["water_infra"]) if osm else None
+    tank = len(osm["tanker_businesses"]) if osm else None
+    parts = [lin(bal, 500, -1200), lin(infra, 4, 0), lin(tank, 0, 5), lin(centre_km, 5, 25)]
+    return weighted(zip(parts, (.4, .2, .2, .2))), [
+        m("Rain minus evaporation, 12 mo (regional)", bal, parts[0], "{:+.0f} mm"),
+        m("Water towers / works within 3 km", infra, parts[1]),
+        m("Water-tanker businesses within 5 km", tank, parts[2]),
+        m("Distance from city core (piped-network proxy)", centre_km, parts[3], "{:.1f} km"),
+    ]
+
+
+def power(osm, lights):
+    subs = osm.get("substations") if osm else None  # None when only the Nominatim fallback answered
+    near = subs[0]["km"] if subs else (99 if subs == [] else None)
+    cnt = len(subs) if subs is not None else None
+    bm = lights["black_marble"] if lights else None
+    dips = lights["dark_night_share"] if lights else None
+    parts = [lin(near, 1, 6), lin(cnt, 3, 0), lin(bm, 0.6, 0.1), lin(dips, 0.05, 0.5)]
+    return weighted(zip(parts, (.3, .2, .2, .3))), [
+        m("Nearest substation", None if near == 99 else near, parts[0], "{:.1f} km"),
+        m("Substations within 3 km", cnt, parts[1]),
+        m("Night-light intensity (VIIRS)", None if bm is None else bm * 100, parts[2], "{:.0f}/100"),
+        m("Unusually dark nights, last 3 wks", None if dips is None else dips * 100, parts[3], "{:.0f}%"),
+    ]
+
+
