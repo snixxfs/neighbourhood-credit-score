@@ -326,3 +326,31 @@ async def osm_features(c, lat, lon):
     return await osm_via_nominatim(c, lat, lon, why=last)
 
 
+NOMI_LAYERS = [  # (bucket, radius km, search params); Nominatim does not index substations
+    ("hospitals", 6, {"amenity": "hospital"}), ("stations", 6, {"q": "[railway=station]"}),
+    ("bus_stops", 0.8, {"q": "[highway=bus_stop]"}), ("daily_needs", 1.5, {"amenity": "school"}),
+    ("daily_needs", 1.5, {"amenity": "clinic"}), ("daily_needs", 1.5, {"amenity": "pharmacy"}),
+    ("daily_needs", 1.5, {"q": "[shop=supermarket]"}), ("water_infra", 3, {"q": "[man_made=water_tower]"}),
+    ("water_infra", 3, {"q": "[man_made=water_works]"}), ("tanker_businesses", 3, {"q": "water tanker"}),
+]
+
+
+async def osm_via_nominatim(c, lat, lon, why):
+    out = {"substations": None, "fallback": f"Overpass unavailable ({why}); used Nominatim, no substation data"}
+    for bucket, km, params in NOMI_LAYERS:
+        w, s_, e, n = box(lat, lon, km)
+        try:
+            hits = await nominatim(c, "search", viewbox=f"{w},{n},{e},{s_}", bounded=1, limit=40, **params)
+        except httpx.HTTPError:
+            hits = []
+        seen = {i["name"] + str(i["lat"]) for i in out.get(bucket, [])}
+        for h in hits:
+            la, lo = float(h["lat"]), float(h["lon"])
+            item = {"name": h.get("name", ""), "lat": la, "lon": lo, "km": round(haversine_km(lat, lon, la, lo), 2)}
+            if item["km"] <= km and item["name"] + str(la) not in seen:
+                out.setdefault(bucket, []).append(item)
+    for k in ("hospitals", "stations", "bus_stops", "daily_needs", "water_infra", "tanker_businesses"):
+        out[k] = sorted(out.get(k, []), key=lambda i: i["km"])
+    return out
+
+
