@@ -35,3 +35,26 @@ def air(a):
     ]
 
 
+def flood(gsw, s2, elev, clim, s1=None):
+    f = (gsw or {}).get("fractions", {})
+    seasonal = sum(f.get(k, 0) for k in ("seasonal", "new_seasonal", "ephemeral_seasonal", "ephemeral_permanent",
+                                         "permanent_to_seasonal")) if gsw else None
+    lost = (f.get("lost_seasonal", 0) + f.get("lost_permanent", 0)) if gsw else None
+    # monsoon water growth: radar (cloud-proof) and optical; trust whichever saw more
+    exps = [x["expansion"] for x in (s1, s2) if x]
+    exp = max(exps) if exps else None
+    rel = elev["relative_to_surroundings"] if elev else None
+    heavy = clim["very_heavy_days_10y"] if clim else None
+    parts = [lin(seasonal, 0, 0.04), lin(lost, 0, 0.01), lin(exp, 0, 0.05), lin(rel, 5, -10), lin(heavy, 1, 12)]
+    avg = weighted(zip(parts, (.25, .2, .2, .2, .15)))
+    # flooding is worst-signal driven: one built-over lake shouldn't be averaged away by flat terrain
+    score = None if avg is None else round(0.6 * avg + 0.4 * min(p for p in parts if p is not None), 1)
+    return score, [
+        m("Seasonally flooded land, 1984-2021", None if seasonal is None else seasonal * 100, parts[0], "{:.1f}% of area"),
+        m("Water bodies built over / lost", None if lost is None else lost * 100, parts[1], "{:.2f}% of area"),
+        m("Monsoon water growth (Sentinel-1 radar + Sentinel-2)", None if exp is None else exp * 100, parts[2], "+{:.1f} pts"),
+        m("Height vs surroundings", rel, parts[3], "{:+.0f} m"),
+        m("Very heavy rain days (≥115 mm), 10 y", heavy, parts[4], "{}"),
+    ]
+
+
