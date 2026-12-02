@@ -383,3 +383,17 @@ def _classify_osm(elements, lat, lon):
     return out
 
 
+# ---------- Routing (OSRM public server) ----------
+async def drive_times(c, lat, lon, dests):
+    dests = [d for d in dests if d]
+    if not dests:
+        return []
+    coords = ";".join([f"{lon},{lat}"] + [f"{d['lon']},{d['lat']}" for d in dests])
+    d = await get_json(c, f"https://router.project-osrm.org/table/v1/driving/{coords}",
+                       params={"sources": 0, "annotations": "duration,distance"}, timeout=30)
+    res = []
+    for i, dest in enumerate(dests, start=1):
+        dur, dist = d["durations"][0][i], d["distances"][0][i]
+        res.append({**dest, "minutes": None if dur is None else round(dur / 60, 1),
+                    "road_km": None if dist is None else round(dist / 1000, 1)})
+    return res
