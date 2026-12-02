@@ -86,3 +86,43 @@ def power(osm, lights):
     ]
 
 
+def commute(times, osm):
+    t = {d["kind"]: d.get("minutes") for d in times}
+    stops = len(osm["bus_stops"]) if osm else None
+    needs = len(osm["daily_needs"]) if osm else None
+    parts = [lin(t.get("centre"), 15, 75), lin(t.get("hospital"), 5, 30), lin(t.get("station"), 5, 30),
+             lin(stops, 8, 0), lin(needs, 15, 0)]
+    return weighted(zip(parts, (.35, .15, .15, .15, .2))), [
+        m("Drive to city centre", t.get("centre"), parts[0], "{:.0f} min"),
+        m("Drive to nearest hospital", t.get("hospital"), parts[1], "{:.0f} min"),
+        m("Drive to rail / metro station", t.get("station"), parts[2], "{:.0f} min"),
+        m("Bus stops within 800 m", stops, parts[3]),
+        m("Schools, clinics, shops within 1.5 km", needs, parts[4]),
+    ]
+
+
+def composite(factor_scores):
+    """factor_scores: {name: 0-100|None} -> (300-900 score, band, partial?)."""
+    s = weighted([(factor_scores.get(k), w) for k, w in WEIGHTS.items()], min_cov=0.6)
+    if s is None:
+        return None, "Unavailable", True
+    score = round(300 + 6 * s)
+    band = "Excellent" if score >= 750 else "Good" if score >= 650 else "Fair" if score >= 550 else "Poor"
+    return score, band, any(factor_scores.get(k) is None for k in WEIGHTS)
+
+
+if __name__ == "__main__":  # self-check
+    assert lin(50, 50, 200) == 100 and lin(200, 50, 200) == 0 and lin(125, 50, 200) == 50
+    assert lin(-20, 5, -10) == 0 and lin(10, 5, -10) == 100
+    assert weighted([(100, 1), (None, 1), (0, 2)]) == 33.3
+    assert weighted([(100, 1), (None, 5), (0, 1)]) is None  # too little coverage -> no fake score
+    assert composite({k: 100 for k in WEIGHTS}) == (900, "Excellent", False)
+    assert composite({"air": 0})[0] is None  # one factor alone is not a neighbourhood score
+    assert composite({"air": 0, "flood": 0, "water": 0})[0] == 300 and composite({"air": 0, "flood": 0, "water": 0})[2] is True
+    assert composite({}) == (None, "Unavailable", True)
+    # Velachery, Chennai (2015/2023 floods): built-over lake + seasonal water must read as high risk
+    vel = flood({"fractions": {"seasonal": .024, "lost_seasonal": .0132}}, {"expansion": .002},
+                {"relative_to_surroundings": 4}, {"very_heavy_days_10y": 6})[0]
+    assert vel < 45, vel
+    assert flood({"fractions": {}}, {"expansion": 0}, {"relative_to_surroundings": 6}, {"very_heavy_days_10y": 0})[0] == 100
+    print("scoring ok")
