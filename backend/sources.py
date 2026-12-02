@@ -279,3 +279,50 @@ async def night_lights(c, lat, lon, nights=21):
             "series": [{"d": d, "v": round(v, 3)} for d, v in zip(days, series) if v is not None][::-1]}
 
 
+# ---------- OpenStreetMap (Overpass) ----------
+def overpass_query(lat, lon):
+    a = lambda r: f"(around:{r},{lat},{lon})"
+    return f"""[out:json][timeout:40];
+(
+ nwr{a(3000)}["power"="substation"];
+ nwr{a(3000)}["man_made"~"^(water_tower|water_works|reservoir_covered|pumping_station)$"];
+ nwr{a(3000)}["man_made"="storage_tank"]["content"="water"];
+ nwr{a(3000)}["name"~"tanker",i];
+ nwr{a(6000)}["amenity"="hospital"];
+ nwr{a(6000)}["railway"~"^(station|halt)$"];
+ nwr{a(6000)}["station"="subway"];
+ node{a(800)}["highway"="bus_stop"];
+ nwr{a(1500)}["amenity"~"^(school|clinic|pharmacy|college)$"];
+ nwr{a(1500)}["shop"~"^(supermarket|convenience|greengrocer)$"];
+);
+out center tags;"""
+
+
+async def osm_features(c, lat, lon):
+    # shortcut: public Overpass mirrors are overloaded, so we race them; self-host Overpass for production load
+    q = overpass_query(lat, lon)
+    last = "no mirror answered"
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 25  # hard budget so one slow source can't stall the whole score
+    while (left := deadline - loop.time()) > 5:
+        tasks = [asyncio.create_task(c.post(u, data={"data": q}, headers=UA, timeout=left)) for u in OVERPASS]
+        try:
+            for fut in asyncio.as_completed(tasks, timeout=left):
+                try:
+                    r = await fut
+                    body = r.json() if r.status_code == 200 else {}
+                except (httpx.HTTPError, ValueError) as e:  # ValueError: mirror sent an HTML error page
+                    last = repr(e)
+                    continue
+                if "elements" in body and not body.get("remark", "").startswith("runtime error"):
+                    return _classify_osm(body["elements"], lat, lon)
+                last = f"HTTP {r.status_code}"
+        except asyncio.TimeoutError:
+            last = "timed out"
+        finally:
+            for t in tasks:
+                t.cancel()
+        await asyncio.sleep(min(4, max(0, deadline - loop.time() - 5)))
+    return await osm_via_nominatim(c, lat, lon, why=last)
+
+
