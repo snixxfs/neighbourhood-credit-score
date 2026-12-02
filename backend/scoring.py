@@ -25,3 +25,13 @@ def m(label, value, sub=None, fmt="{}"):
     return {"label": label, "value": None if value is None else fmt.format(value), "score": sub}
 
 
+def air(a):
+    s1, s2, s3 = lin(a["mean_aqi"], 50, 200), lin(a["p90_aqi"], 100, 300), lin(a["unhealthy_share"], 0, 0.4)
+    return weighted([(s1, .6), (s2, .2), (s3, .2)]), [
+        m("Avg US AQI, 92 days (city-scale model)", a["mean_aqi"], s1, "{:.0f}"),
+        m("Bad-day AQI (90th pct)", a["p90_aqi"], s2, "{:.0f}"),
+        m("Hours 'Unhealthy' (AQI>150)", a["unhealthy_share"] * 100, s3, "{:.0f}%"),
+        m("Avg PM2.5 (WHO limit 15)", a["mean_pm25"], None, "{:.0f} µg/m³"),
+    ]
+
+
