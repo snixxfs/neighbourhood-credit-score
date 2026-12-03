@@ -51,3 +51,24 @@ def cache_put(key, val):
         CACHE.popitem(last=False)
 
 
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    lim = LIMITS.get(request.url.path)
+    if lim:
+        # shortcut: per-process, keyed on the socket peer; behind a proxy use its trusted X-Forwarded-For + Redis
+        ip = request.client.host if request.client else "?"
+        q, now = HITS[(request.url.path, ip)], time.time()
+        while q and now - q[0] > lim[1]:
+            q.popleft()
+        if len(q) >= lim[0]:
+            return JSONResponse({"detail": {"message": "Too many lookups, wait a minute and try again."}},
+                                status_code=429, headers={"Retry-After": str(lim[1])})
+        q.append(now)
+        if len(HITS) > 50_000:  # don't let the limiter itself become a memory leak
+            HITS.clear()
+    resp = await call_next(request)
+    resp.headers.update({"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff",
+                         "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"})
+    return resp
+
+
