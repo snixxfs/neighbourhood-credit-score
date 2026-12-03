@@ -121,3 +121,47 @@ async def score(lat: float = Query(ge=-60, le=75), lon: float = Query(ge=-180, l
     return res
 
 
+@app.get("/api/score/stream")
+async def score_stream(lat: float = Query(ge=-60, le=75), lon: float = Query(ge=-180, le=180)):
+    """Server-sent events: one `source` event per data source, one `factor` event as soon as a factor's
+    inputs are in, then `result` (the same body /api/score returns) or `error`."""
+    lat, lon = round(lat, 3), round(lon, 3)
+    key = ("s", lat, lon)
+    q: asyncio.Queue = asyncio.Queue()
+
+    async def run():
+        try:
+            if (hit := cache_get(key)) is None:
+                hit = await _compute(lat, lon, q.put)
+                cache_put(key, hit)
+            await q.put({"type": "result", "data": hit})
+        except HTTPException as e:
+            await q.put({"type": "error", "status": e.status_code, "message": e.detail.get("message", "Scoring failed")})
+        except Exception as e:  # never leave the stream hanging
+            log.exception("stream failed: %r", e)
+            await q.put({"type": "error", "status": 500, "message": "Scoring failed. Try again in a minute."})
+
+    async def events():
+        task = asyncio.create_task(run())
+        try:
+            while True:
+                ev = await q.get()
+                yield f"data: {json.dumps(ev, separators=(',', ':'))}\n\n"
+                if ev["type"] in ("result", "error"):
+                    break
+        finally:
+            task.cancel()  # client went away: stop fetching
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _noop(_):
+    return None
+
+
+async def _compute(lat, lon, emit):
+    async with SCORING:
+        return await _score(lat, lon, emit)
+
+
