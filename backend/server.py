@@ -1,0 +1,53 @@
+import asyncio
+import json
+import logging
+import os
+import time
+from collections import OrderedDict, defaultdict, deque
+from pathlib import Path
+
+import httpx
+import truststore
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+import scoring
+import sources as src
+
+truststore.inject_into_ssl()  # use the OS certificate store (corporate/AV proxies break certifi)
+log = logging.getLogger("ncs")
+DEV = os.getenv("NCS_DEV") == "1"
+app = FastAPI(title="Neighbourhood Credit Score", docs_url="/docs" if DEV else None,
+              redoc_url=None, openapi_url="/openapi.json" if DEV else None)
+
+TTL = 6 * 3600
+CACHE_MAX = 2000
+CACHE: OrderedDict = OrderedDict()
+# each score fans out ~40 requests to free public APIs; these limits keep us (and them) alive
+LIMITS = {"/api/score": (6, 60), "/api/score/stream": (6, 60), "/api/geocode": (30, 60)}  # requests per window (s), per client IP
+HITS: dict = defaultdict(deque)
+SCORING = asyncio.Semaphore(int(os.getenv("NCS_MAX_CONCURRENT", "4")))
+IN_FLIGHT: dict = {}
+
+CSP = ("default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; "
+       "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; "
+       "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; "
+       "frame-src https://www.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+def cache_get(key):
+    hit = CACHE.get(key)
+    if hit and time.time() - hit[0] < TTL:
+        CACHE.move_to_end(key)
+        return hit[1]
+    return None
+
+
+def cache_put(key, val):
+    CACHE[key] = (time.time(), val)
+    CACHE.move_to_end(key)
+    while len(CACHE) > CACHE_MAX:
+        CACHE.popitem(last=False)
+
+
