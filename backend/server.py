@@ -102,3 +102,22 @@ async def geocode(q: str = Query(min_length=2, max_length=200)):
     return res
 
 
+@app.get("/api/score")
+async def score(lat: float = Query(ge=-60, le=75), lon: float = Query(ge=-180, le=180)):
+    # snap to ~110 m so the cache key and the computed point agree (no near-duplicate fan-outs)
+    lat, lon = round(lat, 3), round(lon, 3)
+    key = ("s", lat, lon)
+    if (hit := cache_get(key)) is not None:
+        return hit
+    if key in IN_FLIGHT:  # same point already being scored: share the result
+        return await asyncio.shield(IN_FLIGHT[key])
+    task = asyncio.ensure_future(_compute(lat, lon, _noop))
+    IN_FLIGHT[key] = task
+    try:
+        res = await asyncio.shield(task)
+    finally:
+        IN_FLIGHT.pop(key, None)
+    cache_put(key, res)
+    return res
+
+
