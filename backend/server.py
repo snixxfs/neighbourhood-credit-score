@@ -72,3 +72,33 @@ async def guard(request: Request, call_next):
     return resp
 
 
+async def safe(coro, errors, name):
+    try:
+        return await coro
+    except Exception as e:  # one dead source must not sink the whole score
+        log.warning("source %s failed: %r", name, e)
+        errors[name] = "unavailable"  # never echo upstream URLs/exception text to clients
+        return None
+
+
+@app.get("/api/config")
+async def config():
+    # optional: a Google Maps *Embed* API key is public by design (lock it to your domain in Google Cloud);
+    # without one the UI opens Street View in Google Maps instead of embedding it
+    return {"gmapsEmbedKey": os.getenv("GOOGLE_MAPS_EMBED_KEY") or None}
+
+
+@app.get("/api/geocode")
+async def geocode(q: str = Query(min_length=2, max_length=200)):
+    key = ("g", " ".join(q.lower().split()))
+    if (hit := cache_get(key)) is not None:
+        return hit
+    try:
+        async with httpx.AsyncClient() as c:
+            res = await src.geocode(c, q)
+    except httpx.HTTPError:
+        raise HTTPException(503, {"message": "Place search is busy, try again shortly."})
+    cache_put(key, res)
+    return res
+
+
