@@ -165,3 +165,27 @@ async def _compute(lat, lon, emit):
         return await _score(lat, lon, emit)
 
 
+SOURCES = {
+    "flood": ["JRC Global Surface Water (Landsat 1984-2021, 30 m)", "Sentinel-1 radar RTC (10 m, sees through cloud)",
+              "Sentinel-2 L2A scene classification (20 m)", "Copernicus DEM (90 m, surface incl. buildings)", "ERA5 rainfall (~25 km)"],
+    "air": ["Copernicus CAMS via Open-Meteo (city-scale grid)"],
+    "water": ["ERA5 rainfall & FAO-56 evapotranspiration (~25 km)", "OpenStreetMap"],
+    "power": ["NASA VIIRS Black Marble & NOAA-20 Day/Night Band (GIBS)", "OpenStreetMap"],
+    "commute": ["OSRM road routing (free-flow, no traffic)", "OpenStreetMap"],
+}
+DEPS = {"flood": {"jrc_gsw", "elevation", "climate", "sentinel2", "sentinel1"}, "air": {"air"},
+        "water": {"climate", "osm", "geocoder"}, "power": {"osm", "night_lights"}, "commute": {"routing", "osm"}}
+
+
+def _factor(name, R):
+    centre = (R.get("geocoder") or (None, None))[1]
+    s, metrics = {
+        "flood": lambda: scoring.flood(R["jrc_gsw"], R["sentinel2"], R["elevation"], R["climate"], R["sentinel1"]),
+        "air": lambda: scoring.air(R["air"]) if R["air"] else (None, []),
+        "water": lambda: scoring.water(R["climate"], R["osm"], centre["km"] if centre else None),
+        "power": lambda: scoring.power(R["osm"], R["night_lights"]),
+        "commute": lambda: scoring.commute(R["routing"] or [], R["osm"]),
+    }[name]()
+    return {"score": s, "weight": scoring.WEIGHTS[name], "metrics": metrics, "sources": SOURCES[name]}
+
+
