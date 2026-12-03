@@ -189,3 +189,80 @@ def _factor(name, R):
     return {"score": s, "weight": scoring.WEIGHTS[name], "metrics": metrics, "sources": SOURCES[name]}
 
 
+async def _score(lat, lon, emit):
+    errors: dict = {}
+    R: dict = {}
+    factors: dict = {}
+    async with httpx.AsyncClient(follow_redirects=True) as c:
+        # water check first (~1.5 s) so a pin in the sea doesn't trigger ~40 upstream calls
+        R["jrc_gsw"] = await safe(src.surface_water_history(c, lat, lon), errors, "jrc_gsw")
+        await emit({"type": "source", "name": "jrc_gsw", "ok": R["jrc_gsw"] is not None})
+        if R["jrc_gsw"] and R["jrc_gsw"]["fractions"].get("permanent", 0) > 0.5:
+            raise HTTPException(422, {"message": "That point is in a lake, river or the sea. Pick a spot on land."})
+
+        tasks = {}
+
+        def spawn(name, coro):
+            tasks[name] = asyncio.create_task(safe(coro, errors, name))
+
+        for name, coro in (("geocoder", src.place_and_centre(c, lat, lon)), ("air", src.air_quality(c, lat, lon)),
+                           ("climate", src.climate(c, lat, lon)), ("elevation", src.relative_elevation(c, lat, lon)),
+                           ("osm", src.osm_features(c, lat, lon)), ("night_lights", src.night_lights(c, lat, lon))):
+            spawn(name, coro)
+        spawned = set(tasks) | {"jrc_gsw"}
+        try:
+            while tasks:
+                finished, _ = await asyncio.wait(tasks.values(), return_when=asyncio.FIRST_COMPLETED)
+                for name in [n for n, t in tasks.items() if t in finished]:
+                    R[name] = tasks.pop(name).result()
+                    await emit({"type": "source", "name": name, "ok": R[name] is not None})
+                # second wave: satellite scenes need the rain calendar; routing needs the centre + POIs
+                if "climate" in R and "sentinel2" not in spawned:
+                    spawned |= {"sentinel2", "sentinel1"}
+                    if R["climate"]:
+                        w, d = R["climate"]["wet_window"], R["climate"]["dry_window"]
+                        spawn("sentinel2", src.sentinel_seasonal_water(c, lat, lon, w, d))
+                        spawn("sentinel1", src.sentinel1_flood(c, lat, lon, w, d))
+                    else:
+                        R["sentinel2"] = R["sentinel1"] = None
+                if {"geocoder", "osm"} <= R.keys() and "routing" not in spawned:
+                    spawned.add("routing")
+                    centre, osm = (R["geocoder"] or (None, None))[1], R["osm"]
+                    dests = [{**centre, "kind": "centre"} if centre else None]
+                    if osm:
+                        dests += [{**osm[k][0], "kind": kind} if osm[k] else None
+                                  for k, kind in (("hospitals", "hospital"), ("stations", "station"))]
+                    spawn("routing", src.drive_times(c, lat, lon, dests))
+                for f, deps in DEPS.items():
+                    if f not in factors and deps <= R.keys():
+                        factors[f] = _factor(f, R)
+                        await emit({"type": "factor", "name": f, "data": factors[f]})
+        finally:
+            for t in tasks.values():
+                t.cancel()
+
+    osm, clim, elev, aq, lights = R["osm"], R["climate"], R["elevation"], R["air"], R["night_lights"]
+    place = (R["geocoder"] or (None, None))[0]
+    if osm and osm.get("fallback"):
+        errors["substations"] = "unavailable"
+    total, band, partial = scoring.composite({k: v["score"] for k, v in factors.items()})
+    if total is None:
+        raise HTTPException(503, {"message": "Too few data sources answered to score this spot fairly. Try again in a minute.",
+                                  "unavailable": sorted(errors)})
+    return {
+        "place": place or f"{lat:.4f}, {lon:.4f}", "lat": lat, "lon": lon,
+        "score": total, "band": band, "partial": partial, "factors": {k: factors[k] for k in DEPS}, "errors": errors,
+        "evidence": {
+            "aqi_daily": aq["daily"] if aq else [],
+            "monthly_rain": clim["monthly_precip"] if clim else [],
+            "wet_window": clim["wet_window"] if clim else None,
+            "elevation": elev["elevation"] if elev else None,
+            "sentinel": R["sentinel2"], "radar": R["sentinel1"], "gsw": R["jrc_gsw"],
+            "night_series": lights["series"] if lights else [],
+            "destinations": R["routing"] or [],
+            "pois": {k: (osm.get(k) or [])[:25] for k in ("substations", "water_infra", "tanker_businesses", "hospitals", "stations")} if osm else {},
+        },
+    }
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent.parent / "frontend", html=True), name="ui")
