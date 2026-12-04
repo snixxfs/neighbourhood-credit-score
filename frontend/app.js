@@ -128,3 +128,23 @@ function removeStop(id) {
 }
 function select(id) { active = id; view = "detail"; render(); const s = cur(); if (s) map.flyTo([s.lat, s.lon], 14, { duration: reduceMotion ? 0 : 1.2 }); }
 
+// live: factors arrive one by one over server-sent events
+function fetchScore(s) {
+  s.live = { sources: {}, factors: {} };
+  const es = new EventSource(`/api/score/stream?lat=${s.lat}&lon=${s.lon}`);
+  const done = (patch) => { es.close(); Object.assign(s, patch); delete s.live; save(); if (stops.includes(s)) render(s.id === active); };
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === "source") s.live.sources[ev.name] = ev.ok;
+    else if (ev.type === "factor") s.live.factors[ev.name] = ev.data;
+    else if (ev.type === "result") return done({ status: "ready", data: ev.data, name: shortName(ev.data.place, s.name) });
+    else if (ev.type === "error") return done({ status: "error", error: ev.message });
+    if (stops.includes(s) && s.id === active && view === "detail") renderPanel(false);
+  };
+  es.onerror = () => { if (s.status === "loading") done({ status: "error", error: "Lost connection to the scoring service, or too many lookups in a minute. Try again shortly." }); };
+}
+function shortName(place, fallback) {
+  if (fallback && fallback !== "Dropped pin") return fallback;
+  return (place || "").split(", ").find((p) => !/^\d|road|street|main|cross|lane|ward|zone|block|layout/i.test(p)) || fallback;
+}
+
