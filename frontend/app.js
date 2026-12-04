@@ -35,3 +35,38 @@ function myScore(d) {
 let GMAPS_KEY = null;
 fetch("/api/config").then((r) => r.json()).then((c) => (GMAPS_KEY = c.gmapsEmbedKey)).catch(() => {});
 
+// ---------- State ----------
+let stops = [], active = null, view = "detail";
+const load = () => { try { return JSON.parse(localStorage.getItem("ncs.stops") || "[]"); } catch { return []; } };
+const save = () => { try { localStorage.setItem("ncs.stops", JSON.stringify(stops.filter((s) => s.status === "ready"))); } catch {} };
+const idOf = (lat, lon) => `${lat.toFixed(3)},${lon.toFixed(3)}`;
+const cur = () => stops.find((s) => s.id === active);
+const ready = () => stops.filter((s) => s.status === "ready");
+
+// ---------- Map (imagery first) ----------
+const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([21, 79], 5);
+L.control.zoom({ position: "topright" }).addTo(map);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+  maxZoom: 19, attribution: "Imagery &copy; Esri, Maxar · &copy; OpenStreetMap" }).addTo(map);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, opacity: .85 }).addTo(map);
+const flood = L.tileLayer("https://storage.googleapis.com/global-surface-water/tiles2021/transitions/{z}/{x}/{y}.png", {
+  minZoom: 10, maxNativeZoom: 13, maxZoom: 19, opacity: .75, attribution: "EC JRC / Google Global Surface Water" }).addTo(map); // city zoom only: at country scale it just paints the oceans
+const pinLayer = L.layerGroup().addTo(map), poiLayer = L.layerGroup().addTo(map);
+let aoi = null;
+map.on("click", (e) => addStop(e.latlng.lat, e.latlng.lng));
+map.on("move zoom", placeScan);
+$("#layerBtn").addEventListener("click", (e) => {
+  const on = map.hasLayer(flood); on ? map.removeLayer(flood) : flood.addTo(map);
+  e.currentTarget.setAttribute("aria-pressed", String(!on));
+});
+
+// radar sweep over the area of interest while it is being scored
+function placeScan() {
+  const s = cur(), el = $("#scan");
+  if (!s || s.status !== "loading" || !aoi) return (el.hidden = true);
+  const b = aoi.getBounds(), a = map.latLngToContainerPoint(b.getNorthWest()), c = map.latLngToContainerPoint(b.getSouthEast());
+  const d = Math.hypot(c.x - a.x, c.y - a.y), cx = (a.x + c.x) / 2, cy = (a.y + c.y) / 2;
+  Object.assign(el.style, { width: `${d}px`, height: `${d}px`, left: `${cx - d / 2}px`, top: `${cy - d / 2}px` });
+  el.hidden = false;
+}
+
