@@ -70,3 +70,45 @@ function placeScan() {
   el.hidden = false;
 }
 
+// ---------- Search ----------
+let picks = [], timer, sel = -1;
+const sug = $("#suggest"), q = $("#q");
+function showSuggest(list) {
+  picks = list; sel = -1;
+  sug.innerHTML = list.map((p, i) => { const [h, ...r] = p.name.split(", "); return `<li role="option" id="opt${i}" data-i="${i}"><b>${esc(h)}</b>${esc(r.slice(0, 3).join(", "))}</li>`; }).join("");
+  sug.hidden = !list.length; q.setAttribute("aria-expanded", String(!!list.length));
+}
+async function geocode(text) {
+  const r = await fetch(`/api/geocode?q=${encodeURIComponent(text)}`);
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail?.message || "Place search is busy. Try again shortly.");
+  return r.json();
+}
+q.addEventListener("input", () => {
+  clearTimeout(timer);
+  const t = q.value.trim();
+  if (t.length < 3) return showSuggest([]);
+  timer = setTimeout(() => geocode(t).then(showSuggest).catch(() => showSuggest([])), 450); // Nominatim: ~1 req/s
+});
+q.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") return showSuggest([]);
+  if (sug.hidden || !picks.length || !["ArrowDown", "ArrowUp"].includes(e.key)) return;
+  e.preventDefault();
+  sel = (sel + (e.key === "ArrowDown" ? 1 : -1) + picks.length) % picks.length;
+  [...sug.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === sel)));
+  q.setAttribute("aria-activedescendant", `opt${sel}`);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "/" && document.activeElement !== q) { e.preventDefault(); q.focus(); } });
+const choose = (p) => { q.value = ""; showSuggest([]); q.blur(); addStop(p.lat, p.lon, p.name.split(", ")[0]); };
+sug.addEventListener("click", (e) => { const p = picks[e.target.closest("li")?.dataset.i]; if (p) choose(p); });
+$("#search").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (sel >= 0 && picks[sel]) return choose(picks[sel]);
+  const t = q.value.trim();
+  if (!t) return;
+  try {
+    const res = picks.length ? picks : await geocode(t);
+    res[0] ? choose(res[0]) : message("No place found", `Nothing matched “${t}”. Add the city, e.g. “Kothrud, Pune”.`);
+  } catch (err) { message("Search unavailable", err.message); }
+});
+document.addEventListener("click", (e) => { if (!e.target.closest(".search")) showSuggest([]); });
+
