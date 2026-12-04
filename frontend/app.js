@@ -148,3 +148,46 @@ function shortName(place, fallback) {
   return (place || "").split(", ").find((p) => !/^\d|road|street|main|cross|lane|ward|zone|block|layout/i.test(p)) || fallback;
 }
 
+// ---------- Render ----------
+function render(animate = false) {
+  const n = ready().length;
+  if (n < 2) view = "detail"; // compare needs two scored localities
+  $("#compareCount").textContent = n;
+  $("#compareBtn").disabled = n < 2;
+  $("#compareBtn").setAttribute("aria-pressed", String(view === "compare"));
+  $("#compare").hidden = view !== "compare";
+  renderDock(); renderMap();
+  if (view === "compare") renderCompare(); else renderPanel(animate);
+}
+
+function renderDock() {
+  $("#dockHint").hidden = stops.length > 0;
+  $("#stops").innerHTML = stops.map((s, i) => `<li><button class="stn ${s.status === "loading" ? "loading" : s.status === "error" ? "err" : ""}" type="button"
+    data-id="${esc(s.id)}" ${s.id === active && view === "detail" ? 'aria-current="true"' : ""}>
+    <span class="idx">${i + 1}</span><span class="nm">${esc(s.name)}</span>
+    <span class="sc" style="color:${s.status === "ready" ? col((myScore(s.data) - 300) / 6) : ""}">${s.status === "ready" ? myScore(s.data) : s.status === "loading" ? "scanning" : "retry"}</span></button></li>`).join("");
+}
+$("#stops").addEventListener("click", (e) => {
+  const b = e.target.closest(".stn"); if (!b) return;
+  const s = stops.find((x) => x.id === b.dataset.id);
+  if (s?.status === "error") { s.status = "loading"; fetchScore(s); }
+  select(b.dataset.id);
+});
+$("#compareBtn").addEventListener("click", () => { view = view === "compare" ? "detail" : "compare"; render(); });
+
+function renderMap() {
+  pinLayer.clearLayers(); poiLayer.clearLayers(); aoi = null;
+  stops.forEach((s, i) => L.marker([s.lat, s.lon], { keyboard: false,
+    icon: L.divIcon({ className: "", html: `<div class="pin ${s.id === active ? "on" : ""}">${i + 1}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
+    .bindTooltip(esc(s.name)).on("click", (e) => { L.DomEvent.stop(e); select(s.id); }).addTo(pinLayer));
+  const s = cur();
+  if (s) {
+    const d = 1.5 / 111, dl = d / Math.cos((s.lat * Math.PI) / 180);
+    aoi = L.rectangle([[s.lat - d, s.lon - dl], [s.lat + d, s.lon + dl]], { color: "#fbbf24", weight: 1.5, dashArray: "6 6", fill: true, fillOpacity: .04, interactive: false }).addTo(poiLayer);
+    if (s.status === "ready") for (const [k, list] of Object.entries(s.data.evidence.pois || {})) for (const p of list)
+      L.circleMarker([p.lat, p.lon], { radius: 5, color: "#111318", weight: 1.5, fillColor: POI[k][1], fillOpacity: 1 })
+        .bindTooltip(`${POI[k][0]}${p.name ? ": " + esc(p.name) : ""} · ${p.km} km`).addTo(poiLayer);
+  }
+  placeScan();
+}
+
