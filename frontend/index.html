@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<title>Neighbourhood Credit Score</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="Satellite map. Click on land to score that spot."></div>
+<div class="aoi-scan" id="scan" hidden aria-hidden="true"><i></i></div>
+
+<header class="topbar">
+  <a class="brand" href="./" aria-label="Neighbourhood Credit Score home">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="2.5" class="fill"/></svg>
+    <span><b>NCS</b><small>Neighbourhood Credit Score</small></span>
+  </a>
+  <form class="search" id="search" role="search" autocomplete="off">
+    <label class="sr" for="q">Search a locality to score</label>
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Search a locality — Velachery, Chennai" aria-autocomplete="list" aria-controls="suggest" aria-expanded="false">
+    <kbd>/</kbd>
+    <ul id="suggest" role="listbox" aria-label="Matching places" hidden></ul>
+  </form>
+  <div class="tools">
+    <button class="tbtn" id="layerBtn" type="button" aria-pressed="true" title="Toggle flood-history overlay">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5z"/><path d="m2 13 10 5 10-5"/></svg><span>Flood layer</span>
+    </button>
+    <button class="tbtn" id="compareBtn" type="button" aria-pressed="false" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v16M16 4v16M3 8h5M16 16h5"/></svg><span>Compare <b id="compareCount">0</b></span>
+    </button>
+  </div>
+</header>
+
+<aside class="panel" id="panel" aria-live="polite" aria-label="Score details"></aside>
+
+<section class="compare" id="compare" hidden aria-label="Compare shortlist"></section>
+
+<nav class="dock" aria-label="Shortlist">
+  <span class="dock-label">Shortlist</span>
+  <ol id="stops"></ol>
+  <p class="dock-hint" id="dockHint">Click on land or search to score up to 6 localities</p>
+</nav>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
