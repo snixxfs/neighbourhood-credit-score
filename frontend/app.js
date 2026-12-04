@@ -112,3 +112,19 @@ $("#search").addEventListener("submit", async (e) => {
 });
 document.addEventListener("click", (e) => { if (!e.target.closest(".search")) showSuggest([]); });
 
+// ---------- Shortlist ----------
+function addStop(lat, lon, name) {
+  const id = idOf(lat, lon), have = stops.find((s) => s.id === id);
+  if (have) return select(have.id);
+  if (stops.length >= MAX_STOPS) return message("Shortlist is full", `You can compare up to ${MAX_STOPS} localities. Remove one in Compare first.`);
+  const s = { id, lat: +lat.toFixed(3), lon: +lon.toFixed(3), name: name || "Dropped pin", status: "loading" };
+  stops.push(s); select(id); fetchScore(s);
+}
+function removeStop(id) {
+  stops = stops.filter((s) => s.id !== id);
+  if (active === id) active = stops.at(-1)?.id ?? null;
+  if (ready().length < 2) view = "detail";
+  save(); render();
+}
+function select(id) { active = id; view = "detail"; render(); const s = cur(); if (s) map.flyTo([s.lat, s.lon], 14, { duration: reduceMotion ? 0 : 1.2 }); }
+
