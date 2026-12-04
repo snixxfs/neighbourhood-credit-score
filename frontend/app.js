@@ -191,3 +191,30 @@ function renderMap() {
   placeScan();
 }
 
+function gauge(score, band) {
+  const R = 70, C = 2 * Math.PI * R, arc = C * 0.75, f = score == null ? 0 : (score - 300) / 600;
+  const ticks = [300, 450, 600, 750, 900].map((v) => {
+    const a = (135 + ((v - 300) / 600) * 270) * Math.PI / 180;
+    return `<line x1="${84 + 80 * Math.cos(a)}" y1="${84 + 80 * Math.sin(a)}" x2="${84 + 84 * Math.cos(a)}" y2="${84 + 84 * Math.sin(a)}" stroke="var(--fg-dim)" stroke-width="1.5"/>`;
+  }).join("");
+  return `<svg class="gauge" viewBox="0 0 168 168" role="img" aria-label="Score ${score} of 900, ${esc(band)}">
+    <circle class="track" cx="84" cy="84" r="${R}" fill="none" stroke-width="12" stroke-linecap="round" stroke-dasharray="${arc} ${C}" transform="rotate(135 84 84)"/>
+    <circle class="val" cx="84" cy="84" r="${R}" fill="none" stroke="${col(f * 100)}" stroke-width="12" stroke-linecap="round"
+      stroke-dasharray="${arc} ${C}" stroke-dashoffset="${arc * (1 - f)}" data-off="${arc * (1 - f)}" data-arc="${arc}" transform="rotate(135 84 84)"/>
+    ${ticks}<text class="score" x="84" y="92" text-anchor="middle" data-count="${score}">${score}</text>
+    <text class="of" x="84" y="114" text-anchor="middle">/ 900</text></svg>`;
+}
+
+function header(s) {
+  const d = s.data, elev = d?.evidence?.elevation;
+  return `<div class="loc"><h1>${esc(s.name)}</h1><p>${esc(d ? d.place.split(", ").slice(1, 5).join(", ") : "Locating…")}</p>
+    <div class="coords"><span><b>LAT</b> ${s.lat.toFixed(3)}</span><span><b>LON</b> ${s.lon.toFixed(3)}</span>${elev == null ? "" : `<span><b>ELEV</b> ${elev.toFixed(0)} m</span>`}<span><b>AOI</b> 3×3 km</span></div>
+    <div class="hdr-actions"><button class="btn sm" data-street="${esc(s.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 21v-6l-2-1 1.5-5h7L17 14l-2 1v6M9 21h6"/></svg>Street View</button>
+    ${d ? `<button class="btn sm" data-share="${esc(s.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>Share</button>` : ""}</div></div>`;
+}
+
+const SCAN = [["jrc_gsw", "Landsat surface-water history 1984–2021"], ["sentinel1", "Sentinel-1 radar, wet vs dry"], ["sentinel2", "Sentinel-2 optical, wet vs dry"],
+  ["air", "CAMS air quality, 92 days"], ["climate", "ERA5 rainfall & evaporation"], ["elevation", "Copernicus terrain model"],
+  ["night_lights", "NOAA-20 VIIRS night lights"], ["osm", "OpenStreetMap infrastructure"], ["routing", "OSRM drive times"]];
+let scanTimer;
+
