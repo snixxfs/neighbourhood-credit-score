@@ -299,3 +299,21 @@ function reveal(el) {
   }));
 }
 
+function aqiChart(rows) {
+  if (!rows.length) return '<p class="note">No data.</p>';
+  const W = 380, H = 110, top = Math.max(200, ...rows.map((r) => r.aqi)), y = (v) => H - 16 - (v / top) * (H - 24), bw = (W - 26) / rows.length;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily AQI over 92 days">
+    ${[50, 100, 150].map((v) => `<line x1="26" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)" stroke-dasharray="2 3"/><text x="0" y="${y(v) + 3}">${v}</text>`).join("")}
+    ${rows.map((r, i) => `<rect x="${26 + i * bw}" y="${y(r.aqi)}" width="${Math.max(1, bw - 1)}" height="${H - 16 - y(r.aqi)}" rx="1" fill="${r.aqi > 150 ? "var(--poor)" : r.aqi > 100 ? "var(--fair)" : "var(--good)"}"><title>${r.d}: AQI ${r.aqi}</title></rect>`).join("")}
+    <text x="26" y="${H - 2}">${rows[0].d.slice(5)}</text><text x="${W}" y="${H - 2}" text-anchor="end">${rows.at(-1).d.slice(5)}</text></svg>`;
+}
+function rainChart(rows) {
+  if (!rows.length) return '<p class="note">No data.</p>';
+  const W = 380, H = 110, max = Math.max(...rows.map((r) => r.mm), 1), bw = W / rows.length, M = "JFMAMJJASOND";
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly rainfall; wettest month ${max} mm">${rows.map((r, i) => {
+    const h = (r.mm / max) * (H - 32);
+    return `<rect x="${i * bw + 4}" y="${H - 16 - h}" width="${bw - 8}" height="${h}" rx="2" fill="var(--primary)" opacity="${r.mm === max ? 1 : .55}"><title>${r.m}: ${r.mm} mm</title></rect>
+      <text x="${i * bw + bw / 2}" y="${H - 2}" text-anchor="middle">${M[+r.m.slice(5) - 1]}</text>${r.mm === max ? `<text x="${i * bw + bw / 2}" y="${H - 20 - h}" text-anchor="middle" style="fill:var(--fg)">${r.mm}</text>` : ""}`;
+  }).join("")}</svg>`;
+}
+
