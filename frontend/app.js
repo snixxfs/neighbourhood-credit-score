@@ -218,3 +218,59 @@ const SCAN = [["jrc_gsw", "Landsat surface-water history 1984–2021"], ["sentin
   ["night_lights", "NOAA-20 VIIRS night lights"], ["osm", "OpenStreetMap infrastructure"], ["routing", "OSRM drive times"]];
 let scanTimer;
 
+function renderPanel(animate) {
+  clearInterval(scanTimer);
+  const s = cur(), el = $("#panel");
+  if (!s) return renderEmpty();
+  if (s.status === "loading") {
+    const L = s.live || { sources: {}, factors: {} }, got = Object.keys(L.factors).length;
+    el.innerHTML = header(s) + `<div class="gauge-wrap"><div class="skel"></div><div class="verdict"><div class="band">Scanning… ${got}/5</div>
+      <p>Factors appear as soon as their satellite and open data arrive.</p></div></div>
+      <div class="sec-title">Factors <small>live</small></div>
+      <ul class="factors">${Object.keys(FACTORS).map((k) => L.factors[k] ? factor(k, L.factors[k]) : `<li><div class="pending"><span class="fi"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg></span><span>${FACTORS[k]}</span><span class="dots" aria-label="loading"><i></i><i></i><i></i></span></div></li>`).join("")}</ul>
+      <ol class="log" aria-label="Data sources">${SCAN.map(([key, t]) => `<li class="${key in L.sources ? (L.sources[key] ? "done" : "fail") : "on"}">${t}</li>`).join("")}</ol>
+      <p class="note">You can keep adding localities while this runs.</p>`;
+    return;
+  }
+  if (s.status === "error") {
+    el.innerHTML = header(s) + `<div class="err"><h2>Couldn't score this spot</h2><p>${esc(s.error)}</p></div>
+      <div class="actions"><button class="btn primary" data-retry="${esc(s.id)}">Try again</button><button class="btn" data-remove="${esc(s.id)}">Remove</button></div>`;
+    return;
+  }
+  const d = s.data, ev = d.evidence, missing = Object.keys(d.errors || {}), sc = myScore(d), band = bandOf(sc);
+  el.innerHTML = header(s) +
+    `<div class="gauge-wrap">${gauge(sc, band)}<div class="verdict"><div class="band" style="color:${col((sc - 300) / 6)}">${esc(band)}</div>
+      <p>${VERDICT[band] || ""}${custom() ? ` <span class="mono" style="color:var(--fg-dim)">Weighted by your priorities (standard: ${d.score}).</span>` : ""}</p>
+      ${missing.length ? `<span class="chip warn"><i></i>Partial · ${missing.map((m) => esc(m.replace(/_/g, " "))).join(", ")} offline</span>` : `<span class="chip"><i style="color:var(--good)"></i>All sources answered</span>`}</div></div>
+    <div class="sec-title">Factors <small>weight</small></div>
+    <ul class="factors">${Object.entries(d.factors).map(([k, f]) => factor(k, f)).join("")}</ul>
+    <details class="prio"${custom() ? " open" : ""}><summary><span>Your priorities</span><small class="mono">${custom() ? "custom" : "standard"} weights</small></summary>
+      <div class="sliders">${Object.keys(DEFAULT_W).map((k) => `<label><span>${FACTORS[k]}</span><input type="range" min="0" max="50" step="5" value="${W[k]}" data-w="${k}"><b class="mono">${W[k]}</b></label>`).join("")}
+      <button class="btn sm" data-resetw>Reset to standard</button></div></details>
+    ${ev.radar ? `<div class="sec-title">Radar through the clouds <small>Sentinel-1 · ${ev.radar.scenes} scenes</small></div>
+      <div class="ba-stats"><div class="stat"><span>Water, dry ${esc(ev.radar.dry.date)}</span><b>${(ev.radar.dry.water_frac * 100).toFixed(1)}%</b></div>
+        <div class="stat"><span>Water, wet ${esc(ev.radar.wet.date)}</span><b style="color:${ev.radar.expansion > .01 ? "var(--poor)" : "var(--fg)"}">${(ev.radar.wet.water_frac * 100).toFixed(1)}%</b></div></div>` : ""}
+    ${ev.sentinel ? `<div class="sec-title">From orbit: dry vs after heaviest rain <small>Sentinel-2</small></div>
+      <div class="ba" style="--split:50%">
+        <img src="${esc(ev.sentinel.dry.image)}" alt="Dry season satellite image, ${esc(ev.sentinel.dry.date)}" width="512" height="512">
+        <img class="after" src="${esc(ev.sentinel.wet.image)}" alt="After heaviest rain satellite image, ${esc(ev.sentinel.wet.date)}" width="512" height="512">
+        <span class="handle"></span><span class="tag l">DRY ${esc(ev.sentinel.dry.date)}</span><span class="tag r">WET ${esc(ev.sentinel.wet.date)}</span>
+        <input type="range" min="0" max="100" value="50" aria-label="Drag to compare dry and wet season images"></div>
+      <div class="ba-stats"><div class="stat"><span>Water, dry season</span><b>${(ev.sentinel.dry.water_frac * 100).toFixed(1)}%</b></div>
+        <div class="stat"><span>Water, after rain</span><b style="color:${ev.sentinel.expansion > .01 ? "var(--poor)" : "var(--fg)"}">${(ev.sentinel.wet.water_frac * 100).toFixed(1)}%</b></div></div>`
+      : `<div class="sec-title">From orbit <small>Sentinel-2</small></div><p class="note" style="margin-top:0">No cloud-free scene after this year's heaviest rain (common in monsoon). Flood risk leans on the 40-year Landsat record instead.</p>`}
+    <div class="sec-title">Air quality, 92 days <small>US AQI · CAMS</small></div><div class="chart-card">${aqiChart(ev.aqi_daily)}
+      <div class="legend"><span><i style="background:var(--good)"></i>≤100</span><span><i style="background:var(--fair)"></i>101–150</span><span><i style="background:var(--poor)"></i>&gt;150 unhealthy</span></div></div>
+    <div class="sec-title">Rainfall, 12 months <small>mm · ERA5</small></div><div class="chart-card">${rainChart(ev.monthly_rain)}</div>
+    <div class="actions">${ready().length >= 2 ? `<button class="btn primary" data-compare>Compare shortlist</button>` : ""}<button class="btn" data-remove="${esc(s.id)}">Remove</button></div>
+    <p class="note">Estimate from public satellite and open data, not a credit score or legal disclosure. Water-tanker dependence and power cuts have no open dataset, so they use the proxies listed in each factor.</p>`;
+  const ba = el.querySelector(".ba input");
+  if (ba) ba.addEventListener("input", () => ba.parentElement.style.setProperty("--split", `${ba.value}%`));
+  el.querySelectorAll("[data-w]").forEach((r) => r.addEventListener("input", () => {
+    W[r.dataset.w] = +r.value; r.nextElementSibling.textContent = r.value;
+    try { localStorage.setItem("ncs.weights", JSON.stringify(W)); } catch {}
+    clearTimeout(r._t); r._t = setTimeout(() => { const y = el.scrollTop; render(); $("#panel").scrollTop = y; }, 150);
+  }));
+  if (animate && !reduceMotion) reveal(el);
+}
+
