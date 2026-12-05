@@ -352,3 +352,25 @@ function renderCompare() {
     }).join("")}</div>`;
 }
 
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-add],[data-remove],[data-retry],[data-compare],[data-back],[data-share],[data-street],[data-resetw],[data-closesv]");
+  if (!t) return;
+  if (t.dataset.share) return share(stops.find((x) => x.id === t.dataset.share));
+  if (t.dataset.street) return streetView(stops.find((x) => x.id === t.dataset.street));
+  if ("closesv" in t.dataset) return $("#sv")?.remove();
+  if ("resetw" in t.dataset) { W = { ...DEFAULT_W }; try { localStorage.removeItem("ncs.weights"); } catch {} return render(); }
+  if (t.dataset.add) { const [la, lo] = t.dataset.add.split(",").map(Number); addStop(la, lo, t.dataset.name); }
+  else if (t.dataset.remove) removeStop(t.dataset.remove);
+  else if (t.dataset.retry) { const s = stops.find((x) => x.id === t.dataset.retry); s.status = "loading"; fetchScore(s); render(); }
+  else if ("compare" in t.dataset) { view = "compare"; render(); }
+  else if ("back" in t.dataset) render();
+});
+
+// ---------- Boot ----------
+stops = load().filter((s) => s?.data?.score).map((s) => ({ ...s, status: "ready" }));
+active = stops.at(-1)?.id ?? null;
+render();
+if (cur()) map.setView([cur().lat, cur().lon], 14);
+const m = location.hash.match(/^#(-?\d+\.?\d*),(-?\d+\.?\d*)$/);
+if (m) addStop(+m[1], +m[2]);
+
