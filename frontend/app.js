@@ -374,3 +374,74 @@ if (cur()) map.setView([cur().lat, cur().lon], 14);
 const m = location.hash.match(/^#(-?\d+\.?\d*),(-?\d+\.?\d*)$/);
 if (m) addStop(+m[1], +m[2]);
 
+// ---------- Street View: embedded with an optional Google Embed key, else open Google Maps ----------
+function streetView(s) {
+  if (!s) return;
+  if (!GMAPS_KEY) {
+    return window.open(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${s.lat},${s.lon}`, "_blank", "noopener");
+  }
+  $("#sv")?.remove();
+  document.body.insertAdjacentHTML("beforeend", `<section class="sv" id="sv" aria-label="Street View of ${esc(s.name)}">
+    <header><b>Street View · ${esc(s.name)}</b><button class="btn sm" data-closesv>Close</button></header>
+    <iframe title="Google Street View" loading="lazy" allowfullscreen referrerpolicy="no-referrer-when-downgrade"
+      src="https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(GMAPS_KEY)}&location=${s.lat},${s.lon}&radius=500"></iframe></section>`);
+}
+
+// ---------- Share: a score card image (WhatsApp-sized) + a deep link ----------
+async function share(s) {
+  if (!s?.data) return;
+  const d = s.data, sc = myScore(d), band = bandOf(sc), url = `${location.origin}${location.pathname}#${s.lat},${s.lon}`;
+  const text = `${s.name}: ${sc}/900 (${band}) on Neighbourhood Credit Score. ` +
+    Object.entries(d.factors).map(([k, f]) => `${FACTORS[k]} ${f.score == null ? "n/a" : Math.round(f.score)}`).join(", ") + `. ${url}`;
+  const blob = await card(s, sc, band);
+  const file = new File([blob], `ncs-${s.name.replace(/\W+/g, "-").toLowerCase()}.png`, { type: "image/png" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file], text });
+  } catch (e) { if (e.name === "AbortError") return; }
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: file.name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+}
+
+async function card(s, sc, band) {
+  await document.fonts.ready;
+  const W_ = 1080, H = 1350, c = document.createElement("canvas"), x = c.getContext("2d");
+  c.width = W_; c.height = H;
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const tc = (v) => (v == null ? css("--off") : v >= 70 ? css("--good") : v >= 45 ? css("--fair") : css("--poor"));
+  x.fillStyle = "#111318"; x.fillRect(0, 0, W_, H);
+  x.strokeStyle = "#2e333d"; x.lineWidth = 1;
+  for (let i = 60; i < W_; i += 60) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, H); x.stroke(); }
+  for (let i = 60; i < H; i += 60) { x.beginPath(); x.moveTo(0, i); x.lineTo(W_, i); x.stroke(); }
+  x.fillStyle = "#fbbf24"; x.font = "600 30px 'Fira Code'"; x.fillText("NEIGHBOURHOOD CREDIT SCORE", 80, 120);
+  x.fillStyle = "#e5e7eb"; x.font = "600 76px 'Fira Sans'"; x.fillText(s.name.slice(0, 22), 80, 220);
+  x.fillStyle = "#a1a1aa"; x.font = "400 30px 'Fira Sans'"; x.fillText(s.data.place.split(", ").slice(1, 3).join(", ").slice(0, 52), 80, 270);
+  const cx = 300, cy = 560, R = 190, f = (sc - 300) / 600;
+  x.lineCap = "round"; x.lineWidth = 34;
+  x.strokeStyle = "#23272f"; x.beginPath(); x.arc(cx, cy, R, 0.75 * Math.PI, 2.25 * Math.PI); x.stroke();
+  x.strokeStyle = tc(f * 100); x.beginPath(); x.arc(cx, cy, R, 0.75 * Math.PI, (0.75 + 1.5 * f) * Math.PI); x.stroke();
+  x.textAlign = "center"; x.fillStyle = "#e5e7eb"; x.font = "600 120px 'Fira Code'"; x.fillText(sc, cx, cy + 40);
+  x.fillStyle = "#8a8f99"; x.font = "400 32px 'Fira Code'"; x.fillText("/ 900", cx, cy + 95);
+  x.textAlign = "left"; x.fillStyle = tc(f * 100); x.font = "600 64px 'Fira Sans'"; x.fillText(band, 560, 540);
+  x.fillStyle = "#a1a1aa"; x.font = "400 30px 'Fira Sans'";
+  wrap(x, VERDICT[band] || "", 560, 590, 440, 40);
+  let y = 860;
+  for (const [k, fct] of Object.entries(s.data.factors)) {
+    x.fillStyle = "#e5e7eb"; x.font = "500 36px 'Fira Sans'"; x.fillText(FACTORS[k], 80, y);
+    x.textAlign = "right"; x.fillStyle = tc(fct.score); x.font = "600 40px 'Fira Code'"; x.fillText(fct.score == null ? "—" : Math.round(fct.score), 1000, y); x.textAlign = "left";
+    x.fillStyle = "#23272f"; x.fillRect(80, y + 18, 920, 12);
+    x.fillStyle = tc(fct.score); x.fillRect(80, y + 18, 9.2 * (fct.score ?? 0), 12);
+    y += 88;
+  }
+  x.fillStyle = "#8a8f99"; x.font = "400 24px 'Fira Code'";
+  x.fillText(`${s.lat.toFixed(3)}, ${s.lon.toFixed(3)} · Landsat · Sentinel-1/2 · CAMS · VIIRS · OSM`, 80, 1300);
+  return new Promise((r) => c.toBlob(r, "image/png"));
+}
+function wrap(x, text, X, Y, max, lh) {
+  let line = "";
+  for (const w of text.split(" ")) {
+    if (x.measureText(line + w).width > max) { x.fillText(line, X, Y); line = ""; Y += lh; }
+    line += w + " ";
+  }
+  x.fillText(line, X, Y);
+}
