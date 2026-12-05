@@ -274,3 +274,28 @@ function renderPanel(animate) {
   if (animate && !reduceMotion) reveal(el);
 }
 
+function factor(k, f) {
+  const worst = f.metrics.filter((m) => m.score != null && m.value != null).sort((a, b) => a.score - b.score)[0];
+  const lit = Math.round((f.score ?? 0) / 5);
+  return `<li><details><summary>
+    <span class="fi"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg></span>
+    <span class="fname">${FACTORS[k]} <small class="mono" style="color:var(--fg-dim);font-size:11.5px">${Math.round(f.weight * 100)}%</small></span>
+    <span class="fval" style="color:${col(f.score)}">${f.score == null ? "—" : Math.round(f.score)}<small>/100</small></span>
+    <span class="segs" aria-hidden="true">${Array.from({ length: 20 }, (_, i) => `<i data-on="${i < lit ? 1 : 0}" style="${i < lit ? `background:${col(f.score)}` : ""}"></i>`).join("")}</span>
+    <span class="fwhy">${esc(f.score == null ? "Not enough data to judge" : worst ? `${worst.label}: ${worst.value}` : "")}</span></summary>
+    <div class="fbody"><table class="metrics"><tbody>${f.metrics.map((m) => `<tr><th scope="row">${esc(m.label)}</th>${m.value == null ? '<td class="na">no data</td>' : `<td style="color:${col(m.score)}">${esc(m.value)}</td>`}</tr>`).join("")}</tbody></table>
+    <p class="src">${f.sources.map(esc).join(" · ")}</p></div></details></li>`;
+}
+
+// the authored moment: gauge sweeps up, score counts, factor bars fill in sequence
+function reveal(el) {
+  const v = el.querySelector(".gauge .val");
+  if (v) { v.style.transition = "none"; v.style.strokeDashoffset = v.dataset.arc; v.getBoundingClientRect(); v.style.transition = ""; v.style.strokeDashoffset = v.dataset.off; }
+  const t = el.querySelector(".gauge .score"), end = +t.dataset.count, t0 = performance.now();
+  const step = (now) => { const p = Math.min(1, (now - t0) / 1000); t.textContent = Math.round(300 + (end - 300) * (1 - Math.pow(1 - p, 4))); if (p < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+  el.querySelectorAll(".factors li").forEach((li, r) => li.querySelectorAll(".segs i[data-on='1']").forEach((i, c) => {
+    const bg = i.style.background; i.style.background = "var(--off)"; setTimeout(() => (i.style.background = bg), 250 + r * 110 + c * 18);
+  }));
+}
+
