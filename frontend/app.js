@@ -317,3 +317,22 @@ function rainChart(rows) {
   }).join("")}</svg>`;
 }
 
+function renderEmpty() {
+  const W = { "Flood risk": 25, "Air quality": 25, "Water security": 20, "Power reliability": 15, "Commute & access": 15 };
+  $("#panel").innerHTML = `<div class="hero"><h1>See any neighbourhood <em>the way a satellite does</em></h1>
+    <p>40 years of Landsat flood history, fresh Sentinel-2 imagery, air quality, water and power signals and drive times, condensed into one score from 300 to 900.</p></div>
+    <div class="sec-title">Try a locality <small>or click the map</small></div>
+    <ul class="tries">${[["Velachery, Chennai", 12.9773, 80.2209, "flood-prone"], ["Whitefield, Bengaluru", 12.9698, 77.75, "IT corridor"],
+      ["Dwarka, Delhi", 28.5921, 77.046, "planned suburb"], ["Kothrud, Pune", 18.5074, 73.8077, "residential"]]
+      .map(([n, la, lo, t]) => `<li><button data-add="${la},${lo}" data-name="${n.split(",")[0]}"><b>${n}</b><span>${t}</span></button></li>`).join("")}</ul>
+    <div class="sec-title">How the score is weighted</div>
+    <div class="weights">${Object.entries(W).map(([n, w]) => `<div><span>${n}</span><span class="w">${w}%</span><span class="bar"><i style="width:${w * 4}%"></i></span></div>`).join("")}</div>
+    <p class="note">On the map, blue and green show land that floods seasonally; red and pink show lakes and wetlands lost since 1984.</p>`;
+}
+
+function message(title, msg) {
+  view = "detail"; $("#compare").hidden = true;
+  $("#panel").innerHTML = `<div class="err"><h2>${esc(title)}</h2><p>${esc(msg)}</p></div>
+    <div class="actions">${cur() ? `<button class="btn" data-back>Back to ${esc(cur().name)}</button>` : ""}</div>`;
+}
+
