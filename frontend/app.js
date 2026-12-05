@@ -336,3 +336,19 @@ function message(title, msg) {
     <div class="actions">${cur() ? `<button class="btn" data-back>Back to ${esc(cur().name)}</button>` : ""}</div>`;
 }
 
+function renderCompare() {
+  const rs = ready(), X = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  const rows = [["total", "Overall", custom() ? "your priorities" : "300–900", (s) => (myScore(s.data) - 300) / 6, (s) => myScore(s.data)],
+    ...Object.entries(FACTORS).map(([k, n]) => [k, n, `${Math.round(rs[0].data.factors[k].weight * 100)}% weight`, (s) => s.data.factors[k].score, (s) => s.data.factors[k].score])];
+  $("#compare").innerHTML = `<h2>Shortlist comparison</h2><p>Same 0–100 scale in every column. Gaps under 3 points are within the data's noise and count as a tie.</p>
+    <div class="cgrid" style="--n:${rs.length}"><div class="h"></div>${rs.map((s) => `<div class="h"><div class="chead"><span class="idx">${stops.indexOf(s) + 1}</span><b>${esc(s.name)}</b>
+      <button data-remove="${esc(s.id)}" aria-label="Remove ${esc(s.name)}">${X}</button><span>${s.data.evidence.elevation == null ? "" : `${Math.round(s.data.evidence.elevation)} m elev`}</span></div></div>`).join("")}
+    ${rows.map(([k, n, sub, norm, shown]) => {
+      const v = rs.map(norm), real = v.filter((x) => x != null), hi = Math.max(...real), tie = real.length > 1 && hi - Math.min(...real) < 3;
+      return `<div class="rlabel"><b>${n}</b><small>${sub}</small></div>${rs.map((s, i) => `<div class="ccell ${k === "total" ? "total" : ""}">
+        <span class="v" style="color:${col(v[i])}">${v[i] == null ? "—" : Math.round(shown(s))}${!tie && v[i] === hi && real.length > 1 ? '<span class="best">best</span>' : ""}</span>
+        <span class="bar"><i style="width:${v[i] ?? 0}%;background:${col(v[i])}"></i></span></div>`).join("")}
+        ${tie && k === "air" ? `<p class="tie">Air quality comes from a city-scale model, so localities in one city read almost the same.</p>` : ""}`;
+    }).join("")}</div>`;
+}
+
